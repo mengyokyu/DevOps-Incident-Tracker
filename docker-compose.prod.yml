@@ -1,18 +1,14 @@
-# Production stack, run on the VM by scripts/deploy.sh.
+# Production stack, started by scripts/deploy.sh on the machine that hosts the app.
 # Images come from GHCR (built by .github/workflows/cd.yml) instead of being built here.
-# Reads DOMAIN and POSTGRES_PASSWORD from the .env file next to this file,
+# Reads POSTGRES_PASSWORD from the .env file next to this file,
 # and IMAGE_TAG / GHCR_OWNER from the deploy script.
 services:
-  caddy:
-    image: caddy:2-alpine
+  # Cloudflare quick tunnel: gives the frontend a public https://*.trycloudflare.com URL.
+  # The URL changes only when this container is recreated, not on normal deploys.
+  tunnel:
+    image: cloudflare/cloudflared:latest
     restart: unless-stopped
-    ports: ["80:80", "443:443"]
-    environment:
-      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
-    volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
+    command: tunnel --no-autoupdate --url http://frontend:8080
     depends_on:
       frontend:
         condition: service_healthy
@@ -20,6 +16,8 @@ services:
   frontend:
     image: ghcr.io/${GHCR_OWNER:?}/pulse-frontend:${IMAGE_TAG:?}
     restart: unless-stopped
+    # Local access only; the public route is the tunnel.
+    ports: ["127.0.0.1:8080:8080"]
     depends_on:
       backend:
         condition: service_healthy
@@ -49,5 +47,3 @@ services:
 
 volumes:
   postgres_data:
-  caddy_data:
-  caddy_config:
