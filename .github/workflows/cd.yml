@@ -1,0 +1,104 @@
+name: CD
+
+# Runs after CI passes on main: publish images to GHCR, then deploy them to the VM.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish images to GHCR
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    outputs:
+      sha: ${{ env.SHA }}
+      owner: ${{ steps.owner.outputs.name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SHA }}
+      - id: owner
+        run: echo "name=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+      # The Oracle free tier is ARM, so build for both architectures.
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: backend
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/${{ steps.owner.outputs.name }}/pulse-backend:${{ env.SHA }}
+            ghcr.io/${{ steps.owner.outputs.name }}/pulse-backend:latest
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max
+      - uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/${{ steps.owner.outputs.name }}/pulse-frontend:${{ env.SHA }}
+            ghcr.io/${{ steps.owner.outputs.name }}/pulse-frontend:latest
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,scope=frontend,mode=max
+
+  deploy:
+    name: Deploy to VM
+    needs: publish
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.DEPLOY_URL }}
+    permissions:
+      contents: read
+    env:
+      SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT || '22' }}
+      TARGET: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.publish.outputs.sha }}
+      - name: Set up SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          echo "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "$SSH_PORT" "${{ secrets.DEPLOY_HOST }}" >> ~/.ssh/known_hosts
+      - name: Copy deploy files
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "$SSH_PORT" "$TARGET" 'mkdir -p ~/pulse/deploy ~/pulse/scripts'
+          scp -i ~/.ssh/id_deploy -P "$SSH_PORT" docker-compose.prod.yml "$TARGET":~/pulse/
+          scp -i ~/.ssh/id_deploy -P "$SSH_PORT" deploy/Caddyfile "$TARGET":~/pulse/deploy/
+          scp -i ~/.ssh/id_deploy -P "$SSH_PORT" scripts/deploy.sh "$TARGET":~/pulse/scripts/
+      - name: Deploy
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | ssh -i ~/.ssh/id_deploy -p "$SSH_PORT" "$TARGET" \
+            "docker login ghcr.io -u '${{ github.actor }}' --password-stdin"
+          ssh -i ~/.ssh/id_deploy -p "$SSH_PORT" "$TARGET" \
+            "IMAGE_TAG='${{ needs.publish.outputs.sha }}' GHCR_OWNER='${{ needs.publish.outputs.owner }}' ~/pulse/scripts/deploy.sh"
+      - name: Check the public URL
+        run: |
+          for _ in $(seq 1 12); do
+            curl -fsS "${{ vars.DEPLOY_URL }}/api/dashboard" > /dev/null && exit 0
+            sleep 10
+          done
+          echo "Public URL did not respond" >&2
+          exit 1

@@ -1,0 +1,53 @@
+# Production stack, run on the VM by scripts/deploy.sh.
+# Images come from GHCR (built by .github/workflows/cd.yml) instead of being built here.
+# Reads DOMAIN and POSTGRES_PASSWORD from the .env file next to this file,
+# and IMAGE_TAG / GHCR_OWNER from the deploy script.
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      frontend:
+        condition: service_healthy
+
+  frontend:
+    image: ghcr.io/${GHCR_OWNER:?}/pulse-frontend:${IMAGE_TAG:?}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  backend:
+    image: ghcr.io/${GHCR_OWNER:?}/pulse-backend:${IMAGE_TAG:?}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg2://pulse:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/incident_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pulse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: incident_db
+    volumes: ["postgres_data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pulse -d incident_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:

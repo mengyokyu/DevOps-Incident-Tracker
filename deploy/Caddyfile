@@ -1,0 +1,6 @@
+# Caddy gets and renews a free HTTPS certificate for $DOMAIN by itself.
+# Only this container is published on the VM; everything else stays on the Docker network.
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy frontend:8080
+}
