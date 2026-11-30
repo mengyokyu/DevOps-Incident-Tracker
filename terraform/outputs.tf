@@ -27,3 +27,8 @@ output "grafana_admin_password_command" {
   description = "Command that prints the Grafana admin password."
   value       = "kubectl -n monitoring get secret monitoring-grafana -o jsonpath='{.data.admin-password}' | base64 -d"
 }
+
+output "app_admin_password_command" {
+  description = "Command that prints the password for the Pulse admin login."
+  value       = "kubectl -n pulse get secret pulse-admin -o jsonpath='{.data.ADMIN_PASSWORD}' | base64 -d"
+}

@@ -54,6 +54,10 @@ spec:
               valueFrom: { configMapKeyRef: { name: pulse-config, key: POSTGRES_HOST } }
             - name: POSTGRES_PASSWORD
               valueFrom: { secretKeyRef: { name: pulse-db, key: POSTGRES_PASSWORD } }
+            - name: ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: pulse-admin, key: ADMIN_PASSWORD } }
+            - name: SECRET_KEY
+              valueFrom: { secretKeyRef: { name: pulse-admin, key: SECRET_KEY } }
             # $(VAR) is expanded by Kubernetes from the variables defined above.
             - name: DATABASE_URL
               value: postgresql+psycopg2://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(POSTGRES_HOST):5432/$(POSTGRES_DB)
