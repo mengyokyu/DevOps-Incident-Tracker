@@ -12,12 +12,12 @@ labels:
 images:
   - name: pulse-backend
     newName: ghcr.io/mengyokyu/pulse-backend
-    newTag: latest
+    newTag: 5eac55646695e7bf298bbb02185df7ed65df9cd3
   - name: pulse-frontend
     newName: ghcr.io/mengyokyu/pulse-frontend
-    newTag: latest
+    newTag: 5eac55646695e7bf298bbb02185df7ed65df9cd3
 replicas:
   - name: backend
-    count: 0
+    count: 2
   - name: frontend
-    count: 0
+    count: 2
