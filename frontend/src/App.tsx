@@ -12,11 +12,11 @@ import {
 } from './api'
 import { Field, FormModal, FormSpec, Modal } from './Forms'
 import Icon from './Icon'
+import Login from './Login'
 
 type Entity = 'incident' | 'service' | 'member' | 'app'
 type Dialog =
   | null
-  | { kind: 'login' }
   | { kind: 'form'; entity: Entity; item?: Incident | Service | Member | Application }
   | { kind: 'detail'; id: number }
   | { kind: 'confirm'; message: string; run: () => Promise<unknown>; done: string }
@@ -41,14 +41,13 @@ const savedApp = () => {
   }
 }
 
-export default function App() {
+function Dashboard({ onSignedOut }: { onSignedOut: (message: string) => void }) {
   const [apps, setApps] = useState<Application[]>([])
   const [appId, setAppId] = useState<number | null>(savedApp())
   const [items, setItems] = useState<Incident[]>([])
   const [services, setServices] = useState<Service[]>([])
   const [members, setMembers] = useState<Member[]>([])
   const [loaded, setLoaded] = useState<'loading' | 'ready' | 'error'>('loading')
-  const [admin, setAdmin] = useState(!!getToken())
   const [dialog, setDialog] = useState<Dialog>(null)
   const [notice, setNotice] = useState('')
   const [view, setView] = useState('Overview')
@@ -87,10 +86,11 @@ export default function App() {
         setMembers([])
       }
       setLoaded('ready')
-    } catch {
-      setLoaded('error')
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) onSignedOut('Your session expired. Please log in again.')
+      else setLoaded('error')
     }
-  }, [appId])
+  }, [appId, onSignedOut])
 
   useEffect(() => {
     refresh()
@@ -117,10 +117,7 @@ export default function App() {
       setNotice(success)
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
-        setToken(null)
-        setAdmin(false)
-        setDialog({ kind: 'login' })
-        setNotice('Please log in again.')
+        onSignedOut('Your session expired. Please log in again.')
       } else {
         // A rejected delete closes its confirmation; a rejected form stays open to fix.
         setDialog((d) => (d?.kind === 'confirm' ? null : d))
@@ -129,22 +126,7 @@ export default function App() {
     }
   }
 
-  async function login(values: Record<string, string>) {
-    try {
-      setToken(await api.login(values.password))
-      setAdmin(true)
-      setDialog(null)
-      setNotice('Logged in as admin')
-    } catch {
-      setNotice('Wrong password')
-    }
-  }
-
-  function logout() {
-    setToken(null)
-    setAdmin(false)
-    setNotice('Logged out')
-  }
+  const logout = () => onSignedOut('You have been logged out.')
 
   const count = (s: string) => items.filter((i) => i.status === s).length
   const active = items.length - count('RESOLVED')
@@ -290,13 +272,11 @@ export default function App() {
             <small>{current?.environment ?? 'Create an application to begin'}</small>
           </div>
         </div>
-        {admin && (
           <div className="app-actions">
             <button onClick={() => openForm('app')}>+ New application</button>
             {current && <button onClick={() => openForm('app', current)}>Edit</button>}
             {current && <button className="danger" onClick={() => askDelete('app', current)}>Delete</button>}
           </div>
-        )}
         <p className="nav-label">WORKSPACE</p>
         <nav>
           {[['Overview', 'grid'], ['Incidents', 'pulse'], ['Services', 'server'], ['Team', 'users']].map(([name, icon]) => (
@@ -307,8 +287,8 @@ export default function App() {
         </nav>
         <div className="aside-bottom">
           <div className="profile">
-            <b className="avatar coral">{admin ? 'AD' : 'GU'}</b>
-            <div>{admin ? 'Administrator' : 'Guest'}<small>{admin ? 'Can edit everything' : 'Read-only access'}</small></div>
+            <b className="avatar coral">AD</b>
+            <div>Administrator<small>Signed in</small></div>
             <i />
           </div>
         </div>
@@ -318,9 +298,7 @@ export default function App() {
           <div>Workspace <span>/</span> <strong>{view}</strong></div>
           <div className="top-actions">
             {current && <span className="environment"><i />{current.environment}</span>}
-            {admin
-              ? <button className="secondary" onClick={logout}>Log out</button>
-              : <button className="primary" onClick={() => setDialog({ kind: 'login' })}>Admin login</button>}
+            <button className="secondary" onClick={logout}>Log out</button>
           </div>
         </header>
         <main>
@@ -330,7 +308,7 @@ export default function App() {
               <h1>{heading}</h1>
               <p>{current?.description || 'A clear picture. A faster response. A more reliable system.'}</p>
             </div>
-            {admin && current && (
+            {current && (
               <button className="primary" onClick={() => openForm(createFor)}><Icon name="plus" />{createLabel}</button>
             )}
           </div>
@@ -346,8 +324,8 @@ export default function App() {
           {loaded === 'ready' && !current ? (
             <section className="panel directory">
               <h2>No applications yet</h2>
-              <p>{admin ? 'Create the first application to start tracking services, team and incidents.' : 'An administrator needs to create the first application. Use Admin login at the top.'}</p>
-              {admin && <button className="primary" onClick={() => openForm('app')}>+ New application</button>}
+              <p>Create the first application to start tracking services, team and incidents.</p>
+              <button className="primary" onClick={() => openForm('app')}>+ New application</button>
             </section>
           ) : (
             <>
@@ -398,15 +376,13 @@ export default function App() {
                           <p>{'role' in e ? e.role + ' · ' : ''}{e.active_incidents} active incidents</p>
                           <span>View incidents →</span>
                         </button>
-                        {admin && (
                           <div className="row-actions">
                             <button onClick={() => openForm(view === 'Team' ? 'member' : 'service', e)}>Edit</button>
                             <button className="danger" onClick={() => askDelete(view === 'Team' ? 'member' : 'service', e)}>Delete</button>
                           </div>
-                        )}
                       </div>
                     ))}
-                    {!(view === 'Team' ? members : services).length && <p className="muted">Nothing here yet.{admin ? ' Use the button above to add one.' : ''}</p>}
+                    {!(view === 'Team' ? members : services).length && <p className="muted">Nothing here yet. Use the button above to add one.</p>}
                   </div>
                 </section>
               )}
@@ -469,14 +445,6 @@ export default function App() {
         <div className="toast" role="status"><Icon name="check" />{notice}<button aria-label="Dismiss notification" onClick={() => setNotice('')}>×</button></div>
       )}
 
-      {dialog?.kind === 'login' && (
-        <FormModal
-          spec={{ eyebrow: 'ADMINISTRATOR', title: 'Admin login', intro: 'Log in to create, edit and delete. Viewing needs no login.', submit: 'Log in',
-            fields: [{ name: 'password', label: 'Password', type: 'password', required: true }], values: {} }}
-          onSubmit={login}
-          onClose={() => setDialog(null)}
-        />
-      )}
       {dialog?.kind === 'form' && (
         <FormModal
           spec={specFor(dialog.entity, dialog.item as never)}
@@ -507,7 +475,6 @@ export default function App() {
             <span>Assigned to<strong>{selected.assignee}</strong></span>
             <span>Reported<strong>{new Date(selected.created_at).toLocaleString()}</strong></span>
           </div>
-          {admin ? (
             <>
               <label>Update incident status
                 <select value={selected.status} onChange={(e) => run(() => api.patch(`${base}/incidents/${selected.id}`, { status: e.target.value }), 'Incident status updated')}>
@@ -519,9 +486,6 @@ export default function App() {
                 <button className="primary" onClick={() => openForm('incident', selected)}>Edit</button>
               </div>
             </>
-          ) : (
-            <div className="detail-note">Log in as admin to change this incident.</div>
-          )}
         </Modal>
       )}
     </div>
@@ -559,4 +523,34 @@ function Trend({ period, setPeriod }: { period: string; setPeriod: (v: string) =
       <div className="legend"><span><i />Incidents</span><span><i />Resolved</span><small>Illustrative trend · demo data</small></div>
     </section>
   )
+}
+
+// The page the browser sees first. Nothing from the API is requested until there is a
+// token, and any 401 later (for example an expired token) comes back here.
+export default function App() {
+  const [signedIn, setSignedIn] = useState(!!getToken())
+  const [message, setMessage] = useState('')
+
+  useEffect(() => {
+    window.history.replaceState(null, '', signedIn ? '/' : '/login')
+  }, [signedIn])
+
+  const signOut = useCallback((why: string) => {
+    setToken(null)
+    setMessage(why)
+    setSignedIn(false)
+  }, [])
+
+  if (!signedIn)
+    return (
+      <Login
+        message={message}
+        onSubmit={async (password) => {
+          setToken(await api.login(password))
+          setMessage('')
+          setSignedIn(true)
+        }}
+      />
+    )
+  return <Dashboard onSignedOut={signOut} />
 }

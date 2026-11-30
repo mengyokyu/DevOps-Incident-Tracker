@@ -12,15 +12,15 @@ from sqlalchemy import create_engine, text
 from backend.app import main
 from backend.app.main import app
 
-client = TestClient(app)
+anon = TestClient(app)  # never logged in
+client = TestClient(app)  # logged in: the gate turns everything else away
+_token = client.post("/api/login", json={"password": "test-password"}).json()["token"]
+client.headers["Authorization"] = "Bearer " + _token
 
 
 @pytest.fixture(scope="module")
 def admin():
-    token = client.post("/api/login", json={"password": "test-password"}).json()[
-        "token"
-    ]
-    return {"Authorization": "Bearer " + token}
+    return {"Authorization": "Bearer " + _token}
 
 
 @pytest.fixture
@@ -54,17 +54,57 @@ def new_incident(workspace, admin, **extra):
 
 # --- Login -------------------------------------------------------------------
 def test_login_and_token_checks(admin):
-    assert client.post("/api/login", json={"password": "nope"}).status_code == 401
-    assert client.post("/api/apps", json={"name": "X"}).status_code == 401
+    assert anon.post("/api/login", json={"password": "nope"}).status_code == 401
+    assert anon.post("/api/apps", json={"name": "X"}).status_code == 401
     bad = {"Authorization": "Bearer abc.def"}
-    assert client.post("/api/apps", json={"name": "X"}, headers=bad).status_code == 401
+    assert anon.post("/api/apps", json={"name": "X"}, headers=bad).status_code == 401
     wrong_scheme = {"Authorization": admin["Authorization"].replace("Bearer", "Basic")}
     assert (
-        client.post("/api/apps", json={"name": "X"}, headers=wrong_scheme).status_code
+        anon.post("/api/apps", json={"name": "X"}, headers=wrong_scheme).status_code
         == 401
     )
     expired = main.base64.urlsafe_b64encode(b"1").decode() + "." + main._sign("1")
     assert main.token_is_valid(expired) is False
+
+
+def test_nothing_is_readable_without_logging_in(workspace):
+    base = workspace["base"]
+    for url in [
+        "/api/apps",
+        base,
+        base + "/services",
+        base + "/members",
+        base + "/incidents",
+        base + "/incidents/1041",
+        base + "/dashboard",
+        "/api/no-such-route",
+    ]:
+        response = anon.get(url)
+        assert response.status_code == 401, url
+        assert response.json() == {"detail": "Login required"}
+    assert (
+        anon.get("/api/apps", headers={"Authorization": "Bearer x.y"}).status_code
+        == 401
+    )
+
+
+def test_open_endpoints_need_no_login():
+    assert anon.get("/health").status_code == 200
+    assert anon.get("/ready").status_code == 200
+    assert anon.get("/metrics").status_code == 200
+    assert anon.get("/").status_code == 200
+    assert (
+        anon.post("/api/login", json={"password": "test-password"}).status_code == 200
+    )
+    # A browser preflight carries no token and must reach the CORS layer.
+    preflight = anon.options(
+        "/api/apps",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert preflight.status_code == 200
 
 
 def test_every_change_needs_admin(workspace):
@@ -84,7 +124,7 @@ def test_every_change_needs_admin(workspace):
         ("delete", base + "/incidents/1041", None),
     ]
     for method, url, body in changes:
-        response = getattr(client, method)(url, **({"json": body} if body else {}))
+        response = getattr(anon, method)(url, **({"json": body} if body else {}))
         assert response.status_code == 401, (method, url)
 
 
@@ -302,6 +342,11 @@ def test_operational_endpoints():
     assert client.get("/ready").json()["status"] == "ready"
     assert client.get("/").json()["docs"] == "/docs"
     assert "pulse_requests_total" in client.get("/metrics").text
+
+
+def test_turned_away_requests_are_labelled(workspace):
+    anon.get("/api/apps")
+    assert 'path="unauthorized"' in anon.get("/metrics").text
 
 
 def test_metrics_use_route_templates(workspace):

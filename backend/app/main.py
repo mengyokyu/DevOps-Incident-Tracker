@@ -8,8 +8,9 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from pydantic import BaseModel, StringConstraints
 from sqlalchemy import create_engine, inspect, text
@@ -54,7 +55,8 @@ if not logger.handlers:
 
 
 # --- Admin authentication -----------------------------------------------------
-# Anyone can read. Every change needs a bearer token from POST /api/login.
+# One administrator. Every /api request needs a bearer token from POST /api/login
+# (enforced by the require_login middleware below).
 # SQLite (local development) falls back to a known password; any other database
 # must be given real values, so a deployment can never start with the defaults.
 IS_SQLITE = engine.dialect.name == "sqlite"
@@ -83,15 +85,6 @@ def token_is_valid(token: str) -> bool:
         )
     except ValueError:  # malformed token, bad base64 or a non-numeric expiry
         return False
-
-
-def require_admin(authorization: Annotated[str, Header()] = ""):
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token_is_valid(token):
-        raise HTTPException(401, "Admin login required")
-
-
-Admin = Depends(require_admin)
 
 
 # --- Request and response models ----------------------------------------------
@@ -399,6 +392,27 @@ def get_incident(conn, app_id: int, incident_id: int):
     )
 
 
+# --- Authentication gate ---------------------------------------------------------
+# Every /api request needs a valid login token except the login itself. Probes,
+# metrics and the web page stay open: Kubernetes and Prometheus cannot log in, and
+# the page only shows a login form until the browser holds a token.
+PUBLIC_API_PATHS = {"/api/login"}
+
+
+@app.middleware("http")
+async def require_login(request, call_next):
+    path = request.url.path
+    if (
+        path.startswith("/api/")
+        and path not in PUBLIC_API_PATHS
+        and request.method != "OPTIONS"  # CORS preflights carry no credentials
+    ):
+        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        if scheme.lower() != "bearer" or not token_is_valid(token):
+            return JSONResponse({"detail": "Login required"}, status_code=401)
+    return await call_next(request)
+
+
 # --- Metrics and request logging ---------------------------------------------
 @app.middleware("http")
 async def metrics(request, call_next):
@@ -409,6 +423,8 @@ async def metrics(request, call_next):
     # requests that match no route share one label.
     route = request.scope.get("route")
     path = route.path if route else "unmatched"
+    if not route and response.status_code == 401:
+        path = "unauthorized"  # turned away by the login gate before any route ran
     requests.labels(request.method, path, response.status_code).inc()
     request_seconds.labels(request.method, path).observe(elapsed)
     # Probes and metric scrapes would drown out real traffic in the logs.
@@ -445,7 +461,7 @@ def list_apps():
         ]
 
 
-@app.post("/api/apps", status_code=201, dependencies=[Admin])
+@app.post("/api/apps", status_code=201)
 def create_app(body: AppIn):
     with engine.begin() as conn:
         app_id = create_application(conn, body.name, body.environment, body.description)
@@ -458,7 +474,7 @@ def read_app(app_id: int):
         return require_app(conn, app_id)
 
 
-@app.patch("/api/apps/{app_id}", dependencies=[Admin])
+@app.patch("/api/apps/{app_id}")
 def update_app(app_id: int, body: AppUpdate):
     with engine.begin() as conn:
         require_app(conn, app_id)
@@ -466,7 +482,7 @@ def update_app(app_id: int, body: AppUpdate):
         return require_app(conn, app_id)
 
 
-@app.delete("/api/apps/{app_id}", status_code=204, dependencies=[Admin])
+@app.delete("/api/apps/{app_id}", status_code=204)
 def delete_app(app_id: int):
     with engine.begin() as conn:
         require_app(conn, app_id)
@@ -521,7 +537,7 @@ def list_services(app_id: int):
         ]
 
 
-@app.post("/api/apps/{app_id}/services", status_code=201, dependencies=[Admin])
+@app.post("/api/apps/{app_id}/services", status_code=201)
 def create_service(app_id: int, body: ServiceIn):
     with engine.begin() as conn:
         require_app(conn, app_id)
@@ -560,7 +576,7 @@ def get_child(conn, table: str, app_id: int, child_id: int, what: str):
     )
 
 
-@app.patch("/api/apps/{app_id}/services/{service_id}", dependencies=[Admin])
+@app.patch("/api/apps/{app_id}/services/{service_id}")
 def update_service(app_id: int, service_id: int, body: ServiceUpdate):
     with engine.begin() as conn:
         get_child(conn, "services", app_id, service_id, "Service")
@@ -571,9 +587,7 @@ def update_service(app_id: int, service_id: int, body: ServiceUpdate):
         return get_child(conn, "services", app_id, service_id, "Service")
 
 
-@app.delete(
-    "/api/apps/{app_id}/services/{service_id}", status_code=204, dependencies=[Admin]
-)
+@app.delete("/api/apps/{app_id}/services/{service_id}", status_code=204)
 def delete_service(app_id: int, service_id: int):
     with engine.begin() as conn:
         get_child(conn, "services", app_id, service_id, "Service")
@@ -604,7 +618,7 @@ def list_members(app_id: int):
         ]
 
 
-@app.post("/api/apps/{app_id}/members", status_code=201, dependencies=[Admin])
+@app.post("/api/apps/{app_id}/members", status_code=201)
 def create_member(app_id: int, body: MemberIn):
     with engine.begin() as conn:
         require_app(conn, app_id)
@@ -620,7 +634,7 @@ def create_member(app_id: int, body: MemberIn):
         return get_child(conn, "members", app_id, member_id, "Member")
 
 
-@app.patch("/api/apps/{app_id}/members/{member_id}", dependencies=[Admin])
+@app.patch("/api/apps/{app_id}/members/{member_id}")
 def update_member(app_id: int, member_id: int, body: MemberUpdate):
     with engine.begin() as conn:
         get_child(conn, "members", app_id, member_id, "Member")
@@ -628,9 +642,7 @@ def update_member(app_id: int, member_id: int, body: MemberUpdate):
         return get_child(conn, "members", app_id, member_id, "Member")
 
 
-@app.delete(
-    "/api/apps/{app_id}/members/{member_id}", status_code=204, dependencies=[Admin]
-)
+@app.delete("/api/apps/{app_id}/members/{member_id}", status_code=204)
 def delete_member(app_id: int, member_id: int):
     with engine.begin() as conn:
         get_child(conn, "members", app_id, member_id, "Member")
@@ -657,7 +669,7 @@ def list_incidents(app_id: int):
         ]
 
 
-@app.post("/api/apps/{app_id}/incidents", status_code=201, dependencies=[Admin])
+@app.post("/api/apps/{app_id}/incidents", status_code=201)
 def create_incident(app_id: int, body: IncidentIn):
     with engine.begin() as conn:
         require_app(conn, app_id)
@@ -685,7 +697,7 @@ def read_incident(app_id: int, incident_id: int):
         return get_incident(conn, app_id, incident_id)
 
 
-@app.patch("/api/apps/{app_id}/incidents/{incident_id}", dependencies=[Admin])
+@app.patch("/api/apps/{app_id}/incidents/{incident_id}")
 def update_incident(app_id: int, incident_id: int, body: IncidentUpdate):
     # exclude_unset keeps an explicit "assignee_id": null, which means "unassign".
     changes = body.model_dump(exclude_unset=True)
@@ -704,9 +716,7 @@ def update_incident(app_id: int, incident_id: int, body: IncidentUpdate):
         return get_incident(conn, app_id, incident_id)
 
 
-@app.delete(
-    "/api/apps/{app_id}/incidents/{incident_id}", status_code=204, dependencies=[Admin]
-)
+@app.delete("/api/apps/{app_id}/incidents/{incident_id}", status_code=204)
 def delete_incident(app_id: int, incident_id: int):
     with engine.begin() as conn:
         get_incident(conn, app_id, incident_id)

@@ -59,7 +59,10 @@ check)
     trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
     sleep 3
     curl -fsS http://127.0.0.1:18000/ready && echo
-    curl -fsS http://127.0.0.1:18000/api/apps && echo
+    # The API is behind a login, so a healthy new version answers 401 without a token.
+    status=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:18000/api/apps)
+    [ "$status" = 401 ] || { echo "expected 401 without a login, got $status"; exit 1; }
+    echo "login gate is up (401 without a token)"
     curl -fsS -o /dev/null -w "frontend: %{http_code}\n" http://127.0.0.1:18080/
     echo "idle colour $idle is healthy"
     ;;

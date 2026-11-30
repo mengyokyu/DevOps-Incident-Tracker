@@ -11,3 +11,15 @@
 .directory-card .card-main{all:unset;display:block;cursor:pointer;width:100%}
 .directory-card .card-main h3{margin:12px 0 6px}
 .pad{padding:0 22px}
+.login-page{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#f7f9fa}
+.login-card{width:100%;max-width:400px;background:#fff;border:1px solid #e2ebeb;border-radius:14px;padding:38px;box-shadow:0 20px 90px #12313922}
+.login-card .brand{display:inline-flex;margin-bottom:28px}
+.login-card h1{margin:8px 0 6px;font-size:26px}
+.login-card p{color:#7b8a90;margin:0 0 22px}
+.login-card label{display:flex;flex-direction:column;gap:8px;margin-bottom:17px;font-size:11px;font-weight:600;color:#5d747a}
+.login-card input{width:100%;border:1px solid #dfe7e8;border-radius:6px;padding:12px;font-size:13px;outline:none}
+.login-card input:focus{border-color:#159b8d}
+.login-card .primary{width:100%}
+.login-error,.login-info{padding:11px 13px;border-radius:6px;font-size:12px;margin-bottom:18px}
+.login-error{background:#fdeeed;color:#b3382c;border:1px solid #f0c9c4}
+.login-info{background:#eff8f4;color:#4f857a;border:1px solid #cfe7df}
