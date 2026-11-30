@@ -26,17 +26,36 @@ echo
 echo "Frontend serves the app:"
 request -o /dev/null -w "%{http_code}\n" http://frontend:8080/
 
-echo "Create an incident through nginx:"
-incident=$(request -X POST http://frontend:8080/api/incidents \
-    -H "Content-Type: application/json" \
-    -d '{"title": "Smoke test", "description": "Created by CI", "category": "API Gateway"}')
+api=http://frontend:8080/api
+json=(-H "Content-Type: application/json")
+field() { sed -E "s/.*\"$1\":\"?([^,\"}]+)\"?.*/\1/"; }
+
+echo "Changes are refused without a login:"
+status=$(request -o /dev/null -w "%{http_code}" -X POST "$api/apps" "${json[@]}" -d '{"name": "x"}' || true)
+[ "$status" = 401 ] || { echo "expected 401, got $status"; exit 1; }
+
+echo "Log in as admin:"
+token=$(request -X POST "$api/login" "${json[@]}" -d '{"password": "admin"}' | field token)
+auth=(-H "Authorization: Bearer $token")
+
+echo "The sample application is there:"
+request "$api/apps"
+echo
+
+echo "Create an application, a service, a team member and an incident through nginx:"
+app=$(request -X POST "$api/apps" "${auth[@]}" "${json[@]}" -d '{"name": "Smoke app"}' | field id)
+service=$(request -X POST "$api/apps/$app/services" "${auth[@]}" "${json[@]}" -d '{"name": "Checkout"}' | field id)
+member=$(request -X POST "$api/apps/$app/members" "${auth[@]}" "${json[@]}" -d '{"name": "Dana Lee"}' | field id)
+incident=$(request -X POST "$api/apps/$app/incidents" "${auth[@]}" "${json[@]}" \
+    -d "{\"title\": \"Smoke test\", \"description\": \"Created by CI\", \"service_id\": $service, \"assignee_id\": $member}")
 echo "$incident"
-id=$(echo "$incident" | sed -E 's/.*"id":([0-9]+).*/\1/')
+id=$(echo "$incident" | field id)
 
 echo "Resolve it:"
-request -X PATCH "http://frontend:8080/api/incidents/$id" \
-    -H "Content-Type: application/json" \
-    -d '{"status": "RESOLVED"}'
+request -X PATCH "$api/apps/$app/incidents/$id" "${auth[@]}" "${json[@]}" -d '{"status": "RESOLVED"}'
 echo
+
+echo "Delete the application with everything in it:"
+request -o /dev/null -w "%{http_code}\n" -X DELETE "$api/apps/$app" "${auth[@]}"
 
 echo "Smoke test passed."

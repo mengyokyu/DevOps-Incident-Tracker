@@ -30,6 +30,28 @@ resource "kubernetes_secret" "db" {
   }
 }
 
+# The administrator login of the app and the key that signs its login tokens.
+resource "random_password" "admin" {
+  length  = 20
+  special = false
+}
+
+resource "random_password" "signing_key" {
+  length  = 48
+  special = false
+}
+
+resource "kubernetes_secret" "admin" {
+  metadata {
+    name      = "pulse-admin"
+    namespace = kubernetes_namespace.pulse.metadata[0].name
+  }
+  data = {
+    ADMIN_PASSWORD = random_password.admin.result
+    SECRET_KEY     = random_password.signing_key.result
+  }
+}
+
 # --- GitOps: ArgoCD ------------------------------------------------------------
 resource "helm_release" "argocd" {
   name             = "argocd"
@@ -58,7 +80,7 @@ resource "helm_release" "pulse_app" {
   namespace  = "argocd"
   repository = "https://argoproj.github.io/argo-helm"
   chart      = "argocd-apps"
-  depends_on = [helm_release.argocd, kubernetes_secret.db]
+  depends_on = [helm_release.argocd, kubernetes_secret.db, kubernetes_secret.admin]
 
   values = [yamlencode({
     # Role-based access control for GitOps: the pulse project may only deploy this repository

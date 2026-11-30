@@ -6,6 +6,9 @@ services:
     ports: ["8000:8000"]
     environment:
       DATABASE_URL: postgresql+psycopg2://user:password@postgres:5432/incident_db
+      # Development defaults; the Kubernetes deployment reads both from the pulse-admin Secret.
+      ADMIN_PASSWORD: admin
+      SECRET_KEY: dev-secret-change-me
     depends_on:
       postgres:
         condition: service_healthy
